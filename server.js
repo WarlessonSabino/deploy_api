@@ -881,6 +881,71 @@ app.get('/vendas_unidade', (req, res) => {
   });
 });
 
+app.get('/orcamentos_dia', (req, res) => {
+  const { filial, qtaprov } = req.query;
+  const filiais = parseIntList(filial);
+
+  if (filiais.length === 0) {
+    registerBadRequest(req, 'Parâmetro filial ausente ou inválido em /orcamentos_dia');
+
+    return res.status(400).json({
+      erro: 'Parâmetro filial é obrigatório. Ex: ?filial=1 ou ?filial=1,2,3'
+    });
+  }
+
+  let sqlQuery = `
+    SELECT
+      fc.cdfil  AS FILIAL,
+      fc.nrorc  AS NUMERO_ORCAMENTO,
+      fc.serieo AS SERIE,
+      fc.qtaprov AS SITUACAO,
+      fc.dtentr AS DATA,
+      fc.hrcad  AS HORA,
+      fc.cdcli  AS CODIGO_CLIENTE,
+      CAST(fc.nomepa AS VARCHAR(60) CHARACTER SET WIN1252) AS NOME_PACIENTE,
+      dc.nrddd  AS DDD_01,
+      dc.nrtel  AS TEL_01,
+      dc.nrdddfax AS DDD_02,
+      dc.nrfax  AS TEL_02
+
+    FROM fc15100 fc
+
+    LEFT JOIN fc07200 dc
+      ON dc.cdcli = fc.cdcli
+
+    WHERE fc.cdfil IN (${placeholders(filiais.length)})
+      AND fc.dtentr >= CURRENT_DATE
+      AND fc.dtentr < CURRENT_DATE + 1
+  `;
+
+  const params = [...filiais];
+
+  if (qtaprov !== undefined && qtaprov !== '') {
+    sqlQuery += ' AND fc.qtaprov = ?';
+    params.push(Number(qtaprov));
+  }
+
+  sqlQuery += `
+    ORDER BY
+      fc.dtentr DESC,
+      fc.hrcad DESC
+  `;
+
+  executeFirebirdQuery(req, sqlQuery, params, (err, result) => {
+    if (err) {
+      console.error(err);
+
+      return res.status(500).json({
+        erro: 'Erro ao executar a consulta',
+        detalhe: err.message
+      });
+    }
+
+    return res.json(result || []);
+  });
+});
+
+
 app.listen(3000, () => {
   console.log('API em funcionamento.');
 });
