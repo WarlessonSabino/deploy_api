@@ -898,6 +898,7 @@ app.get('/orcamentos_dia', (req, res) => {
       fc.cdfil  AS FILIAL,
       fc.nrorc  AS NUMERO_ORCAMENTO,
       fc.serieo AS SERIE,
+      (fc.prcobr - fc.vrdsc) AS VALOR,
       fc.qtaprov AS SITUACAO,
       fc.dtentr AS DATA,
       fc.hrcad  AS HORA,
