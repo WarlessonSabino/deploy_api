@@ -946,6 +946,85 @@ app.get('/orcamentos_dia', (req, res) => {
   });
 });
 
+app.get('/movimentacao_lotes', (req, res) => {
+  const { filial, dataInicio, dataFim, produto } = req.query;
+
+  const cdfil = Number(filial);
+  const produtos = parseIntList(produto);
+
+  // =========================
+  // Validação dos parâmetros
+  // =========================
+  if (
+    !Number.isInteger(cdfil) ||
+    cdfil <= 0 ||
+    !dataInicio ||
+    !dataFim ||
+    produtos.length === 0
+  ) {
+    registerBadRequest(
+      req,
+      'Parâmetros obrigatórios ausentes ou inválidos em /movimentacao_lotes'
+    );
+
+    return res.status(400).json({
+      erro: 'Os parâmetros filial, dataInicio, dataFim e produto são obrigatórios.',
+      exemplo: '/movimentacao_lotes?filial=10&dataInicio=2026-09-01&dataFim=2026-09-17&produto=56204'
+    });
+  }
+
+  // =========================
+  // Consulta
+  // =========================
+  const sqlQuery = `
+    SELECT
+      fc03140.cdfil AS CDFIL,
+      fc03140.cdpro AS CODIGO_PRODUTO,
+      fc03140.dtmov AS DATA_MOVIMENTACAO,
+      fc03000.descrprd AS PRODUTO,
+      fc03140.ctlot AS CONTROLE_LOTE,
+      fc03140.nrlot AS NUMERO_LOTE,
+      fc03140.nrnot AS NUMERO_NOTA,
+      fc03000.prven AS PRECO_VENDA,
+      fc03140.stlot AS ESTADO_LOTE,
+      fc03140.estat AS ESTOQUE_ATUAL,
+      fc03140.saidatr AS SAIDA_TRANSITORIO
+
+    FROM fc03140
+
+    INNER JOIN fc03000
+      ON fc03000.cdpro = fc03140.cdpro
+
+    WHERE fc03140.cdfil = ?
+      AND fc03140.dtmov >= ?
+      AND fc03140.dtmov < ?
+      AND fc03140.cdpro IN (${placeholders(produtos.length)})
+
+    ORDER BY
+      fc03140.dtmov DESC,
+      fc03140.cdpro ASC
+  `;
+
+  const params = [
+    cdfil,
+    dataInicio,
+    dataFim,
+    ...produtos
+  ];
+
+  executeFirebirdQuery(req, sqlQuery, params, (err, result) => {
+    if (err) {
+      console.error('Erro em /movimentacao_lotes:', err);
+
+      return res.status(500).json({
+        erro: 'Erro ao executar a consulta',
+        detalhe: err.message
+      });
+    }
+
+    return res.json(result || []);
+  });
+});
 
 app.listen(3000, () => {
   console.log('API em funcionamento.');
