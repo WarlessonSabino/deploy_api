@@ -134,7 +134,7 @@ setInterval(() => {
   }
 }, 60 * 60 * 1000).unref();
 
-app.use(abuseProtection);
+//app.use(abuseProtection);
 
 // =========================
 // Proteção operacional
