@@ -1026,6 +1026,133 @@ app.get('/movimentacao_lotes', (req, res) => {
   });
 });
 
+
+// =========================
+// Requisição x filial de destino x romaneio
+// =========================
+const REQ_ROMANEIO_MAX_DIAS = Number(process.env.REQ_ROMANEIO_MAX_DIAS || 31);
+
+function isIsoDate(v) {
+  return /^\d{4}-\d{2}-\d{2}$/.test(String(v || '')) && !Number.isNaN(Date.parse(v));
+}
+
+app.get('/requisicoes_romaneio', (req, res) => {
+  const { cdfil, nrrqu, dataInicio, dataFim } = req.query;
+
+  const filial = Number(cdfil);
+  const requisicoes = parseIntList(nrrqu);
+  const porData = dataInicio || dataFim;
+
+  // cdfil é obrigatório em qualquer modo (índice)
+  if (!Number.isInteger(filial) || filial <= 0) {
+    registerBadRequest(req, 'cdfil ausente/inválido em /requisicoes_romaneio');
+    return res.status(400).json({
+      erro: 'Parâmetro cdfil é obrigatório.',
+      exemplos: [
+        '/requisicoes_romaneio?cdfil=1&nrrqu=256240',
+        '/requisicoes_romaneio?cdfil=1&nrrqu=256240,256241',
+        '/requisicoes_romaneio?cdfil=1&dataInicio=2026-12-01&dataFim=2026-12-24'
+      ]
+    });
+  }
+
+  // exatamente um modo: nrrqu OU período de retirada
+  if ((requisicoes.length > 0) === Boolean(porData)) {
+    registerBadRequest(req, 'Modo de busca ambíguo/ausente em /requisicoes_romaneio');
+    return res.status(400).json({
+      erro: 'Informe nrrqu (busca exata) OU dataInicio + dataFim (data de retirada), não ambos.'
+    });
+  }
+
+  let filtro;
+  const params = [filial];
+
+  if (requisicoes.length > 0) {
+    if (requisicoes.length > 50) {
+      return res.status(400).json({ erro: 'Máximo de 50 requisições por chamada.' });
+    }
+    filtro = `AND r.nrrqu IN (${placeholders(requisicoes.length)})`;
+    params.push(...requisicoes);
+  } else {
+    if (!isIsoDate(dataInicio) || !isIsoDate(dataFim)) {
+      registerBadRequest(req, 'Datas inválidas em /requisicoes_romaneio');
+      return res.status(400).json({ erro: 'dataInicio e dataFim no formato YYYY-MM-DD.' });
+    }
+    const dias = (Date.parse(dataFim) - Date.parse(dataInicio)) / 86400000;
+    if (dias < 0 || dias > REQ_ROMANEIO_MAX_DIAS) {
+      return res.status(400).json({
+        erro: `Período inválido. Máximo de ${REQ_ROMANEIO_MAX_DIAS} dias e dataFim >= dataInicio.`
+      });
+    }
+    filtro = 'AND r.dtret BETWEEN ? AND ?';
+    params.push(dataInicio, dataFim);
+  }
+
+  const sqlQuery = `
+    SELECT
+      r.cdfil                AS CDFIL,
+      r.nrrqu                AS NRRQU,
+      r.serier               AS SERIER,
+      r.cdfil || '-' || r.nrrqu || '-' || r.serier AS REQUISICAO,
+      r.cdfild               AS FILIAL_DESTINO,
+      r.dtentr               AS DATA_ENTRADA,
+      r.dtret                AS DATA_RETIRADA,
+      r.hrret                AS HORA_RETIRADA,
+      r.cdcli                AS CDCLI,
+      CAST(r.nomepa AS VARCHAR(50) CHARACTER SET WIN1252) AS PACIENTE,
+      r.vrliqdav             AS VALOR,
+
+      CASE WHEN EXISTS (
+        SELECT 1 FROM fc12410 i
+         WHERE i.cdfilr = r.cdfil
+           AND i.cdpro  = r.nrrqu
+           AND i.serier = r.serier
+           AND i.tpitm  = 'R'
+      ) THEN 'S' ELSE 'N' END AS EM_ROMANEIO,
+
+      (SELECT FIRST 1 i.cdfilentg || '-' || i.nrentg
+         FROM fc12410 i
+        WHERE i.cdfilr = r.cdfil
+          AND i.cdpro  = r.nrrqu
+          AND i.serier = r.serier
+          AND i.tpitm  = 'R'
+        ORDER BY i.nrentg DESC) AS ROMANEIO
+
+    FROM fc12100 r
+    WHERE r.cdfil = ?
+      ${filtro}
+    ORDER BY r.dtret, r.nrrqu, r.serier
+  `;
+
+  executeFirebirdQuery(req, sqlQuery, params, (err, result) => {
+    if (err) {
+      console.error('Erro em /requisicoes_romaneio:', err);
+      return res.status(500).json({ erro: 'Erro ao executar a consulta', detalhe: err.message });
+    }
+
+    if (!result || result.length === 0) {
+      return res.status(404).json({ mensagem: 'Nenhuma requisição encontrada' });
+    }
+
+    return res.json(result.map(row => ({
+      requisicao: row.requisicao,
+      cdfil: row.cdfil,
+      nrrqu: row.nrrqu,
+      serie: row.serier,
+      filial_destino: row.filial_destino,
+      data_entrada: row.data_entrada,
+      data_retirada: row.data_retirada,
+      hora_retirada: row.hora_retirada,
+      cdcli: row.cdcli,
+      paciente: row.paciente ? String(row.paciente).trim() : null,
+      valor: row.valor,
+      em_romaneio: row.em_romaneio === 'S',
+      romaneio: row.romaneio || null
+    })));
+  });
+});
+
+
 app.listen(3000, () => {
   console.log('API em funcionamento.');
 });
